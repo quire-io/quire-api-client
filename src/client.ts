@@ -329,6 +329,17 @@ function exportQuery(options: QuireExportCsvOptions): string {
   return parts.length > 0 ? `?${parts.join("&")}` : "";
 }
 
+// Dec 4 2026: the task attach endpoints, by OID and by ID, take `?field=`,
+// the name of a File custom field of the task to upload into: the file is
+// added to the files that field holds, instead of the task's attachments.
+// URLSearchParams sends a space as `+` and a `+` as `%2B`, as the server
+// reads them. A field that isn't a File field the caller can edit is `400`.
+function attachQuery(options: { field?: string }): string {
+  return options.field !== undefined
+    ? `?${new URLSearchParams({ field: options.field }).toString()}`
+    : "";
+}
+
 // The `{emojis}` path segment of /comment/{add|remove}-emoji: each emoji
 // percent-encoded on its own, joined with a literal comma. Blank items are
 // dropped (the server ignores them anyway); a list with nothing left throws
@@ -1622,14 +1633,38 @@ export class QuireClient {
   // by A1/A2 in
   // tests/quire_api/attachment.test.ts. Server response is the freshly-
   // attached entry — its `url` is absolute on this endpoint.
+  // `field` uploads into a File custom field instead; see attachQuery.
   async attachTaskFile(
     taskOid: string,
     filename: string,
     bytes: Uint8Array,
     contentType: string,
+    options: { field?: string } = {},
   ): Promise<QuireAttachment> {
     return this.fetch<QuireAttachment>(
-      `/task/attach/${taskOid}/${encodeURIComponent(filename)}`,
+      `/task/attach/${taskOid}/${encodeURIComponent(filename)}${attachQuery(options)}`,
+      {
+        method: "POST",
+        body: bytes,
+        headers: { "Content-Type": contentType },
+      },
+    );
+  }
+
+  // POST /task/attach/id/{projectId}/{taskId}/{filename} — the same upload,
+  // `field` included, addressed by the project's ID and the task's number,
+  // as getTaskByProjectAndId. `projectId` is `-` for a personal task in My
+  // Tasks. Covered by A8 in tests/live/attachment.live.test.ts.
+  async attachTaskFileByProjectAndId(
+    projectId: string,
+    taskId: string | number,
+    filename: string,
+    bytes: Uint8Array,
+    contentType: string,
+    options: { field?: string } = {},
+  ): Promise<QuireAttachment> {
+    return this.fetch<QuireAttachment>(
+      `/task/attach/id/${encodeURIComponent(projectId)}/${encodeURIComponent(String(taskId))}/${encodeURIComponent(filename)}${attachQuery(options)}`,
       {
         method: "POST",
         body: bytes,

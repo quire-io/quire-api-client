@@ -977,6 +977,38 @@ describe("Oct 30 2026 server release", () => {
     );
   });
 
+  it("attachTaskFile sends field in the query, a space as + and a + as %2B", async () => {
+    fetchMock.mockImplementation(async () =>
+      jsonResponse({ name: "a b.md", url: "https://quire.io/att/x", length: 1 }),
+    );
+    const client = mkClient();
+    const bytes = new Uint8Array([1]);
+
+    await client.attachTaskFile("oid-t1", "a b.md", bytes, "text/markdown");
+    expect(lastCall()[0]).toBe("https://quire.io/api/task/attach/oid-t1/a%20b.md");
+
+    await client.attachTaskFile("oid-t1", "a b.md", bytes, "text/markdown", {
+      field: "Signed Contracts+1",
+    });
+    const [url, init] = lastCall();
+    expect(url).toBe(
+      "https://quire.io/api/task/attach/oid-t1/a%20b.md?field=Signed+Contracts%2B1",
+    );
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe(bytes);
+
+    await client.attachTaskFileByProjectAndId("-", 12, "a b.md", bytes, "text/markdown");
+    expect(lastCall()[0]).toBe("https://quire.io/api/task/attach/id/-/12/a%20b.md");
+
+    await client.attachTaskFileByProjectAndId("my_proj", "7", "a.md", bytes, "text/markdown", {
+      field: "Files",
+    });
+    const [idUrl, idInit] = lastCall();
+    expect(idUrl).toBe("https://quire.io/api/task/attach/id/my_proj/7/a.md?field=Files");
+    expect(idInit.method).toBe("POST");
+    expect((idInit.headers as Record<string, string>)["Content-Type"]).toBe("text/markdown");
+  });
+
   it("exports take status, and CSV merge and comments", async () => {
     fetchMock.mockImplementation(
       async () => new Response("x", { status: 200, headers: { "content-type": "text/csv" } }),

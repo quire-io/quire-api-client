@@ -4,7 +4,7 @@
 
 Endpoints wrapped by [`QuireClient`](src/client.ts). Compare against the [Quire REST API docs](https://quire.io/dev/api/) to spot gaps.
 
-Generated from 129 client methods covering 135 endpoints across 25 sections.
+Generated from 130 client methods covering 136 endpoints across 25 sections.
 
 ## User
 
@@ -117,7 +117,8 @@ Generated from 129 client methods covering 135 endpoints across 25 sections.
 | Method | HTTP | Endpoint |
 |---|---|---|
 | `deleteTask` | `DELETE` | `/api/task/{taskOid}` |
-| `attachTaskFile` | `POST` | `/api/task/attach/{taskOid}/{filename}` |
+| `attachTaskFile` | `POST` | `/api/task/attach/{taskOid}/{filename}[?…]` |
+| `attachTaskFileByProjectAndId` | `POST` | `/api/task/attach/id/{projectId}/{taskId}/{filename}[?…]` |
 | `attachCommentFile` | `POST` | `/api/comment/attach/{commentOid}/{filename}` |
 | `undoRemoveTask` | `PUT` | `/api/task/undo-remove/{taskOid}` |
 
