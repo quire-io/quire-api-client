@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.9 — 2026-12-07
+
+Follows the **Dec 4 2026** server release. A new optional parameter and a new method; nothing changes on the wire for existing calls.
+
+- **Upload into a File field** — `attachTaskFile` takes `{ field }`, the name of one of the task's File custom fields: the file is added to the files that field holds, instead of the task's attachments. The response is the same `{ name, url, length }`. A field that isn't a File field you can edit, or no such field, is `400`. The name goes in the query, a space as `+` and a `+` as `%2B`. Covered by A5-A7.
+    - On a task's GET, a File field's value lists its files as `attachments[]` does, except that each `createdAt` is milliseconds since the epoch and `createdBy` is the uploader's OID, not a user object.
+- **`attachTaskFileByProjectAndId`** — the same upload, `field` included, addressed by the project's ID and the task's ID (`POST /task/attach/id/{projectId}/{taskId}/{filename}`), as `getTaskByProjectAndId` reads a task. `projectId` is `-` for a personal task in My Tasks. The client had only the OID form. Covered by A8.
+
 ## 1.2.8 — 2026-11-26
 
 Follows the **Nov 6**, **Nov 13**, **Nov 18** and **Nov 24 2026** server releases. New optional fields only; nothing changes on the wire for existing calls.
