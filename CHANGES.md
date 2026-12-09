@@ -1,11 +1,24 @@
 # Changelog
 
+## 1.2.10 — 2026-12-09
+
+Follows the **Dec 7** and **Dec 9 2026** server releases. A new method; nothing changes on the wire for existing calls.
+
+- **`downloadFile`** (Dec 9) — downloads a file stored in Quire with the access token: an attachment of a task, a comment or a project, or a file in a File field. Pass the file's `url` (`https://quire.io/att/{type}/{ownerOid}/{key}/{name}`); the client sends `GET /api/att/...` to its own `apiServer`, the url's path copied as it is, still percent-encoded. It resolves to `{ status, bytes, contentType, name, contentRange, etag, lastModified }`, `bytes` a `Uint8Array` of the whole body. A url without that path, such as a file from Google Drive, OneDrive, Dropbox or Box, throws before any request; download those from their service. Covered by A9-A12.
+    - `{ range }` sends `Range`, e.g. `bytes=0-1048575`: the response is `206`, with `contentRange`, and a range past the end of the file is `416`. Ask for parts of a large file this way.
+    - `{ ifNoneMatch }` and `{ ifModifiedSince }` take the `etag` and `lastModified` of an earlier download: an unchanged file resolves with `status` `304` and no bytes, where other methods throw on any status that isn't 2xx.
+    - Errors are JSON, as elsewhere: `403` when you can't read what the file belongs to, `404` no such file (a part of the url changed, too), `502` the file couldn't be read. At most 4 downloads with the same token run at once; another is `429` with `Retry-After: 30`. Each counts as one call against the rate limit, whatever its size.
+    - `name` comes from `Content-Disposition`. It is the name the url spells, which can differ from the attachment's `name`: an `é` in `name` is an `e` in the url.
+- **No code change** (Dec 7):
+    - **File field values** — a file in a File field now has the shape of an entry of `attachments[]`, `QuireAttachment`: `createdAt` is an ISO 8601 string and `createdBy` a user object (`{ oid, id, name }`). They were milliseconds since the epoch and the uploader's OID, as the 1.2.9 notes say. A formula that returns files, and a task in a webhook, do the same. A task's custom field values are `unknown` to the client, so cast a File field's value to `QuireAttachment[]`; its comment now says so. A6 checks both.
+    - **Formula values** — a formula field that returns time logs, an approval, tags, an external team, favorites or comments gives them in the shape of the task's own field, or of `getComment`, not in the stored form (epoch times, OIDs). The client leaves a formula field's value `unknown` as well. `evaluateFormula` computes its own values from a task's GET and is unaffected.
+
 ## 1.2.9 — 2026-12-07
 
 Follows the **Dec 4 2026** server release. A new optional parameter and a new method; nothing changes on the wire for existing calls.
 
 - **Upload into a File field** — `attachTaskFile` takes `{ field }`, the name of one of the task's File custom fields: the file is added to the files that field holds, instead of the task's attachments. The response is the same `{ name, url, length }`. A field that isn't a File field you can edit, or no such field, is `400`. The name goes in the query, a space as `+` and a `+` as `%2B`. Covered by A5-A7.
-    - On a task's GET, a File field's value lists its files as `attachments[]` does, except that each `createdAt` is milliseconds since the epoch and `createdBy` is the uploader's OID, not a user object.
+    - On a task's GET, a File field's value lists its files as `attachments[]` does, except that each `createdAt` is milliseconds since the epoch and `createdBy` is the uploader's OID, not a user object. The Dec 7 2026 server release gives them the `attachments[]` shape.
 - **`attachTaskFileByProjectAndId`** — the same upload, `field` included, addressed by the project's ID and the task's ID (`POST /task/attach/id/{projectId}/{taskId}/{filename}`), as `getTaskByProjectAndId` reads a task. `projectId` is `-` for a personal task in My Tasks. The client had only the OID form. Covered by A8.
 
 ## 1.2.8 — 2026-11-26
