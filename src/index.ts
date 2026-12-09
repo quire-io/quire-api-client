@@ -12,6 +12,8 @@ export type {
   QuireCreateReminderBody,
   QuireExportCsvOptions,
   QuireExportOptions,
+  QuireFileDownload,
+  QuireFileDownloadOptions,
   QuireMyTasksFilter,
   QuireMyTasksScope,
   QuireReminderListOptions,

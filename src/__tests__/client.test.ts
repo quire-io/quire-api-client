@@ -1092,3 +1092,132 @@ describe("Oct 30 2026 server release", () => {
     });
   });
 });
+
+describe("downloadFile (Dec 9 2026)", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function mkClient(server = apiServer): QuireClient {
+    return new QuireClient({ tokens: mkTokens(), apiServer: server });
+  }
+
+  function lastCall(): [string, RequestInit] {
+    return fetchMock.mock.calls.at(-1)! as [string, RequestInit];
+  }
+
+  const URL_ =
+    "https://quire.io/att/Ta/sdcQOGgeUtyaFFzb9p0IwAgi/qfqVmUtC/My%20Report%2B1%20e.md";
+  const API_URL =
+    "https://quire.io/api/att/Ta/sdcQOGgeUtyaFFzb9p0IwAgi/qfqVmUtC/My%20Report%2B1%20e.md";
+
+  it("GETs the url's path under /api, keeps it percent-encoded, and returns the bytes and headers", async () => {
+    const bytes = new Uint8Array([0, 1, 2, 255]);
+    fetchMock.mockResolvedValueOnce(
+      new Response(bytes, {
+        status: 200,
+        headers: {
+          "content-type": "application/octet-stream",
+          "content-disposition": `attachment; filename="My Report+1 e.md"; filename*=UTF-8''My%20Report%2B1%20%C3%A9.md`,
+          etag: '"abc"',
+          "last-modified": "Wed, 09 Dec 2026 03:24:14 GMT",
+        },
+      }),
+    );
+
+    const file = await mkClient().downloadFile(URL_);
+    const [url, init] = lastCall();
+    expect(url).toBe(API_URL);
+    expect(init.method).toBeUndefined();
+    expect((init.headers as Record<string, string>).Authorization).toBe("Bearer old-access");
+    expect(file).toEqual({
+      status: 200,
+      bytes,
+      contentType: "application/octet-stream",
+      name: "My Report+1 é.md",
+      contentRange: null,
+      etag: '"abc"',
+      lastModified: "Wed, 09 Dec 2026 03:24:14 GMT",
+    });
+  });
+
+  it("sends the request to apiServer, whatever the url's host, and takes a relative or /api url", async () => {
+    fetchMock.mockImplementation(async () => new Response("x", { status: 200 }));
+    const client = mkClient("https://test.quire.io");
+    for (const u of [
+      "https://evil.example/att/Ta/o/k/a.md?x=1#y",
+      "/att/Ta/o/k/a.md",
+      "https://quire.io/api/att/Ta/o/k/a.md",
+    ]) {
+      const file = await client.downloadFile(u);
+      expect(lastCall()[0]).toBe("https://test.quire.io/api/att/Ta/o/k/a.md");
+      // No Content-Disposition: the name is the url's last part, decoded.
+      expect(file.name).toBe("a.md");
+    }
+  });
+
+  it("rejects a url that isn't a file stored in Quire, without a request", async () => {
+    const client = mkClient();
+    for (const u of [
+      "https://drive.google.com/file/d/abc/view",
+      "https://quire.io/att/Ta/o/k",
+      "https://quire.io/att/Ta/o/k/a/b.md",
+      "https://quire.io/att/Ta/o/../../task/x/y",
+      "",
+    ]) {
+      await expect(client.downloadFile(u)).rejects.toThrow(
+        /Not the url of a file stored in Quire/,
+      );
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends range and the conditional headers, and returns 206 and 304", async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response("hello", {
+        status: 206,
+        headers: { "content-type": "text/plain", "content-range": "bytes 0-4/280" },
+      }),
+    );
+    const client = mkClient();
+    const part = await client.downloadFile(URL_, { range: "bytes=0-4" });
+    expect((lastCall()[1].headers as Record<string, string>).Range).toBe("bytes=0-4");
+    expect(part.status).toBe(206);
+    expect(new TextDecoder().decode(part.bytes)).toBe("hello");
+    expect(part.contentRange).toBe("bytes 0-4/280");
+
+    fetchMock.mockResolvedValueOnce(
+      new Response(null, { status: 304, headers: { etag: '"abc"' } }),
+    );
+    const same = await client.downloadFile(URL_, {
+      ifNoneMatch: '"abc"',
+      ifModifiedSince: "Wed, 09 Dec 2026 03:24:14 GMT",
+    });
+    const headers = lastCall()[1].headers as Record<string, string>;
+    expect(headers["If-None-Match"]).toBe('"abc"');
+    expect(headers["If-Modified-Since"]).toBe("Wed, 09 Dec 2026 03:24:14 GMT");
+    expect(same).toMatchObject({ status: 304, contentType: null, etag: '"abc"' });
+    expect(same.bytes.byteLength).toBe(0);
+  });
+
+  it("throws the JSON error, such as 416 or 502", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ code: 416, message: "Range not satisfiable." }, 416),
+    );
+    await expect(
+      mkClient().downloadFile(URL_, { range: "bytes=99999-" }),
+    ).rejects.toThrow("Quire API error 416: Range not satisfiable.");
+  });
+
+  it("other endpoints still throw on 304", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 304 }));
+    await expect(mkClient().getMe()).rejects.toThrow(/Quire API error 304/);
+  });
+});

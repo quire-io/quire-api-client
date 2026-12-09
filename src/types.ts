@@ -278,6 +278,14 @@ export interface QuireApproval {
 // service. That covers `attachments[]` on tasks, comments and projects, a
 // file custom field's value, and webhooks, which until then carried a Quire
 // file relative (`/att/...`); only POST /task/attach returned it absolute.
+// Since Dec 7 2026 a File custom field's value is a list of this shape too,
+// as is a formula's that returns files; until then each file's `createdAt`
+// was milliseconds since the epoch and `createdBy` the uploader's OID. A
+// task's custom field values are untyped (`QuireTask[name]`), so cast a
+// File field's value to `QuireAttachment[]`.
+// Since Dec 9 2026 `QuireClient.downloadFile(url)` downloads a file stored
+// in Quire (`type` 2) with the access token: GET of its `url` with `/api`
+// inserted after the host.
 // Files are stored with `x-amz-acl: public-read` — the path segment is
 // unguessable but the URL itself is not authenticated.
 // ---------------------------------------------------------------------------

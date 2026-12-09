@@ -340,6 +340,100 @@ function attachQuery(options: { field?: string }): string {
     : "";
 }
 
+export interface QuireFileDownloadOptions {
+  /**
+   * The `Range` header, e.g. `bytes=0-1048575` for the first 1 MiB: the
+   * response is `206` with that part. A range past the end of the file is
+   * `416`.
+   */
+  range?: string;
+  /** `If-None-Match`: the `etag` of an earlier download. The same file is `304`, with no bytes. */
+  ifNoneMatch?: string;
+  /** `If-Modified-Since`: the `lastModified` of an earlier download. An unchanged file is `304`, with no bytes. */
+  ifModifiedSince?: string;
+}
+
+export interface QuireFileDownload {
+  /** `200` the whole file, `206` the part `range` asked for, `304` unchanged since `ifNoneMatch` / `ifModifiedSince`. */
+  status: 200 | 206 | 304;
+  /** The file's content, or the part `range` asked for. Empty on `304`. */
+  bytes: Uint8Array;
+  /**
+   * The file's type, e.g. `application/pdf`, as `Content-Type` gives it.
+   * Don't read `bytes` as text unless it says text. `null` on `304`.
+   */
+  contentType: string | null;
+  /**
+   * The file's name, from `Content-Disposition`, or else the url's last
+   * part, decoded. It is the name the url spells, which can differ from
+   * the attachment's `name`: an `é` in `name` is an `e` in the url.
+   */
+  name: string;
+  /** `Content-Range` on `206`, e.g. `bytes 0-1048575/5242880`; otherwise `null`. */
+  contentRange: string | null;
+  /** `ETag`, to send as `ifNoneMatch` next time. */
+  etag: string | null;
+  /** `Last-Modified`, to send as `ifModifiedSince` next time. */
+  lastModified: string | null;
+}
+
+// Dec 9 2026: the four parts of a stored file's `url` after `/att/`
+// (`https://quire.io/att/{type}/{ownerOid}/{key}/{name}`), which GET
+// /att/... under /api takes. They are copied as they are, still
+// percent-encoded: they can't be built from a task's OID, and the name
+// re-encoded (a `%2B` sent as `+`) is 404. A relative `/att/...`, as
+// webhooks gave before Oct 30 2026, and a url with `/api` already inserted
+// are taken too. Only the path is kept: the request goes to the client's
+// apiServer, so the token never goes to the url's host. A file from an
+// external storage links to that service, so its url has no such path.
+function fileUrlParts(url: string): [string, string, string, string] {
+  let pathname = "";
+  try {
+    pathname = new URL(url.trim(), "https://quire.io").pathname;
+  } catch {
+    // not a URL at all; rejected below
+  }
+  const m = /^(?:\/api)?\/att\/([^/]+)\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(
+    pathname,
+  );
+  if (!m) {
+    throw new Error(
+      `Not the url of a file stored in Quire: ${url}. It must be ` +
+        "https://quire.io/att/{type}/{ownerOid}/{key}/{name}, the `url` of " +
+        "an attachment or of a file in a File field. A file from an " +
+        "external storage (Google Drive, OneDrive, Dropbox, Box) is " +
+        "downloaded from that service.",
+    );
+  }
+  return [m[1]!, m[2]!, m[3]!, m[4]!];
+}
+
+// The file name of a download's `Content-Disposition`: `filename*`
+// (RFC 5987, UTF-8) if present, else `filename`.
+function dispositionName(disposition: string | null): string | null {
+  if (!disposition) return null;
+  const ext = /filename\*\s*=\s*utf-8''([^;\s]+)/i.exec(disposition);
+  if (ext) {
+    try {
+      return decodeURIComponent(ext[1]!);
+    } catch {
+      // malformed; fall back to `filename`
+    }
+  }
+  const quoted = /filename\s*=\s*"((?:[^"\\]|\\.)*)"/i.exec(disposition);
+  if (quoted) return quoted[1]!.replace(/\\(.)/g, "$1");
+  const bare = /filename\s*=\s*([^;\s]+)/i.exec(disposition);
+  return bare ? bare[1]! : null;
+}
+
+function decodeName(encoded: string): string {
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return encoded;
+  }
+}
+
 // The `{emojis}` path segment of /comment/{add|remove}-emoji: each emoji
 // percent-encoded on its own, joined with a literal comma. Blank items are
 // dropped (the server ignores them anyway); a list with nothing left throws
@@ -439,10 +533,14 @@ export class QuireClient {
   // error formatting. Returns the raw Response so callers can choose how
   // to read the body — `fetch()` parses JSON, `fetchText()` returns the
   // string body (used by the project export endpoints, which don't share
-  // the structured-object response shape every other endpoint has).
+  // the structured-object response shape every other endpoint has), and
+  // `fetchFile()` the file download's. `allowNotModified` lets a `304`
+  // through instead of throwing: only a download sends a conditional
+  // request.
   private async requestRaw(
     path: string,
     options: RequestInit = {},
+    allowNotModified = false,
   ): Promise<Response> {
     let res = await this.rawFetch(path, options, await this.getAccessToken());
 
@@ -459,7 +557,7 @@ export class QuireClient {
       }
     }
 
-    if (!res.ok) {
+    if (!res.ok && !(allowNotModified && res.status === 304)) {
       // Quire's 4xx bodies are HTML (401/403/404) *except* for validation
       // errors, which are JSON `{ code, message }`. Log the raw body for
       // debugging, but throw a short, human-friendly message — otherwise
@@ -500,6 +598,15 @@ export class QuireClient {
       return "";
     }
     return res.text();
+  }
+
+  // The Response of a file download (GET /att/...), body unread: its bytes
+  // and headers are the result, and a `304` comes back rather than throws.
+  private async fetchFile(
+    path: string,
+    options: RequestInit = {},
+  ): Promise<Response> {
+    return this.requestRaw(path, options, true);
   }
 
   // -----------------------------------------------------------------------
@@ -1704,6 +1811,53 @@ export class QuireClient {
     return this.fetch<QuireTask>(`/task/undo-remove/${taskOid}`, {
       method: "PUT",
     });
+  }
+
+  // -----------------------------------------------------------------------
+  // File download — Dec 9 2026
+  // -----------------------------------------------------------------------
+
+  // GET /att/{type}/{ownerOid}/{key}/{name} — the content of a file stored
+  // in Quire: an attachment of a task, a comment or a project, or a file in
+  // a task's File custom field. Takes the file's `url`, the server's
+  // `https://quire.io/att/...` with `/api` inserted after the host; see
+  // fileUrlParts. The body is the file's bytes, not JSON; errors are JSON
+  // as elsewhere: `403` when the caller can't read what the file belongs
+  // to, `404` no such file, `502` the file couldn't be read (retry later).
+  // At most 4 downloads with the same token run at once; another is `429`
+  // with `Retry-After: 30`. Each counts as one call, whatever its size.
+  // The whole body is read into memory: for a large file, ask for parts
+  // with `range`. Covered by A9-A12 in tests/live/attachment.live.test.ts.
+  async downloadFile(
+    url: string,
+    options: QuireFileDownloadOptions = {},
+  ): Promise<QuireFileDownload> {
+    const [type, ownerOid, key, name] = fileUrlParts(url);
+    const headers: Record<string, string> = {};
+    if (options.range !== undefined) headers.Range = options.range;
+    if (options.ifNoneMatch !== undefined)
+      headers["If-None-Match"] = options.ifNoneMatch;
+    if (options.ifModifiedSince !== undefined)
+      headers["If-Modified-Since"] = options.ifModifiedSince;
+
+    const res = await this.fetchFile(`/att/${type}/${ownerOid}/${key}/${name}`, {
+      headers,
+    });
+    const status = res.status === 304 ? 304 : res.status === 206 ? 206 : 200;
+    return {
+      status,
+      bytes:
+        status === 304
+          ? new Uint8Array(0)
+          : new Uint8Array(await res.arrayBuffer()),
+      contentType: status === 304 ? null : res.headers.get("content-type"),
+      name:
+        dispositionName(res.headers.get("content-disposition")) ??
+        decodeName(name),
+      contentRange: res.headers.get("content-range"),
+      etag: res.headers.get("etag"),
+      lastModified: res.headers.get("last-modified"),
+    };
   }
 
   // -----------------------------------------------------------------------

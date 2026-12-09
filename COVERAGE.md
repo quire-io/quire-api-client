@@ -4,7 +4,7 @@
 
 Endpoints wrapped by [`QuireClient`](src/client.ts). Compare against the [Quire REST API docs](https://quire.io/dev/api/) to spot gaps.
 
-Generated from 130 client methods covering 136 endpoints across 25 sections.
+Generated from 131 client methods covering 137 endpoints across 26 sections.
 
 ## User
 
@@ -121,6 +121,12 @@ Generated from 130 client methods covering 136 endpoints across 25 sections.
 | `attachTaskFileByProjectAndId` | `POST` | `/api/task/attach/id/{projectId}/{taskId}/{filename}[?…]` |
 | `attachCommentFile` | `POST` | `/api/comment/attach/{commentOid}/{filename}` |
 | `undoRemoveTask` | `PUT` | `/api/task/undo-remove/{taskOid}` |
+
+## File download — Dec 9 2026
+
+| Method | HTTP | Endpoint |
+|---|---|---|
+| `downloadFile` | `GET` | `/api/att/{type}/{ownerOid}/{key}/{name}` |
 
 ## Task approval workflow — Apr 24 2026 (contract refined Apr 27 2026)
 

@@ -14,10 +14,19 @@
  * On subsequent GET /task/{oid} or GET /comment/{oid}, the attachment
  * appears in `attachments[]`; the per-entry shape is captured via console
  * output so future read-side wiring can match it.
+ *
+ * Dec 9 2026: GET /att/{type}/{ownerOid}/{key}/{name}, a stored file's
+ * `url` with `/api` inserted, downloads it with the access token
+ * (`downloadFile`): a task's attachment (A9, A10), a comment's (A12) and a
+ * file in a File field (A11).
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import type { QuireComment, QuireTask } from "../../src/index.js";
+import type {
+  QuireAttachment,
+  QuireComment,
+  QuireTask,
+} from "../../src/index.js";
 import { hasTokens, liveClient, readEnv, runTag } from "./helpers.js";
 
 describe.skipIf(!hasTokens)("Live API — /task/attach", () => {
@@ -30,6 +39,7 @@ describe.skipIf(!hasTokens)("Live API — /task/attach", () => {
   const FILE_BYTES = new TextEncoder().encode(FILE_BODY);
 
   let taskOid: string | undefined;
+  let attachmentUrl: string | undefined;
 
   beforeAll(async () => {
     const t = await client.createTask(PROJECT_OID, {
@@ -72,6 +82,50 @@ describe.skipIf(!hasTokens)("Live API — /task/attach", () => {
     // Absolute since Oct 30 2026; it was relative (`/att/...`) here, and
     // absolute only on the attach response.
     expect(match!.url).toMatch(/^https:\/\//);
+    attachmentUrl = match!.url as string;
+  });
+
+  it("A9 downloadFile returns the attachment's bytes, type and name", async () => {
+    const file = await client.downloadFile(attachmentUrl!);
+    console.log("[A9]", { ...file, bytes: file.bytes.byteLength });
+
+    expect(file.status).toBe(200);
+    expect(file.bytes).toEqual(FILE_BYTES);
+    expect(file.contentType).toMatch(/^text\/markdown/);
+    expect(file.name).toBe(FILE_NAME);
+    expect(file.etag).toBeTruthy();
+    expect(file.lastModified).toBeTruthy();
+  });
+
+  it("A10 range is 206, past the end 416; an unchanged file is 304; a wrong key 404", async () => {
+    const part = await client.downloadFile(attachmentUrl!, { range: "bytes=0-9" });
+    expect(part.status).toBe(206);
+    expect(part.bytes).toEqual(FILE_BYTES.slice(0, 10));
+    expect(part.contentRange).toBe(`bytes 0-9/${FILE_BYTES.byteLength}`);
+
+    await expect(
+      client.downloadFile(attachmentUrl!, { range: "bytes=99999-" }),
+    ).rejects.toThrow(/Quire API error 416/);
+
+    const whole = await client.downloadFile(attachmentUrl!);
+    const byEtag = await client.downloadFile(attachmentUrl!, {
+      ifNoneMatch: whole.etag!,
+    });
+    expect(byEtag.status).toBe(304);
+    expect(byEtag.bytes.byteLength).toBe(0);
+    const byDate = await client.downloadFile(attachmentUrl!, {
+      ifModifiedSince: whole.lastModified!,
+    });
+    expect(byDate.status).toBe(304);
+
+    // The parts of the url can't be rebuilt: a wrong key is 404.
+    const wrongKey = attachmentUrl!.replace(
+      /\/([^/]+)\/([^/]+)$/,
+      "/zzzzzzzz/$2",
+    );
+    await expect(client.downloadFile(wrongKey)).rejects.toThrow(
+      /Quire API error 404/,
+    );
   });
 });
 
@@ -130,12 +184,26 @@ describe.skipIf(!hasTokens)("Live API — /comment/attach", () => {
     expect(match).toBeTruthy();
     expect(match!.url).toMatch(/^https:\/\//);
   });
+
+  it("A12 downloadFile returns a comment's attachment", async () => {
+    const comment = await client.getComment(commentOid!);
+    const att = (comment.attachments as QuireAttachment[] | undefined)?.find(
+      (a) => a.name === FILE_NAME,
+    );
+    expect(att?.url).toMatch(/\/att\/Co\//);
+
+    const file = await client.downloadFile(att!.url);
+    expect(file.status).toBe(200);
+    expect(file.bytes).toEqual(FILE_BYTES);
+  });
 });
 
 // Dec 4 2026: `?field=` uploads into a task's File custom field instead of
 // its attachments. The field's name has a space and a `+`, which the query
 // must send as `+` and `%2B`. A8 covers the by-ID form,
-// /task/attach/id/{projectId}/{taskId}/{filename}.
+// /task/attach/id/{projectId}/{taskId}/{filename}. A6 also checks the
+// shape of the field's files on a task's GET, which Dec 7 2026 made that
+// of an `attachments[]` entry.
 describe.skipIf(!hasTokens)("Live API — /task/attach?field= and /task/attach/id/", () => {
   const client = liveClient();
   const PROJECT_ID = readEnv("QUIRE_TEST_PROJECT_ID");
@@ -197,7 +265,15 @@ describe.skipIf(!hasTokens)("Live API — /task/attach?field= and /task/attach/i
     console.log("[A6] field value:", value, "attachments:", task.attachments);
 
     expect(value?.map((f) => f.name)).toEqual(["first.md", "second.md"]);
-    for (const f of value!) expect(f.url).toMatch(/^https:\/\//);
+    // Dec 7 2026: each file has the shape of an `attachments[]` entry,
+    // `createdAt` an ISO 8601 string and `createdBy` a user object. They
+    // were milliseconds since the epoch and the uploader's OID.
+    const me = await client.getMe();
+    for (const f of value!) {
+      expect(f.url).toMatch(/^https:\/\//);
+      expect(f.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+      expect((f.createdBy as { oid?: string } | undefined)?.oid).toBe(me.oid);
+    }
     expect(task.attachments ?? []).toEqual([]);
   });
 
@@ -238,5 +314,16 @@ describe.skipIf(!hasTokens)("Live API — /task/attach?field= and /task/attach/i
 
     expect(task.attachments?.map((a) => a.name)).toEqual(["by id.md"]);
     expect(value?.map((f) => f.name)).toEqual(["first.md", "second.md", "third.md"]);
+  });
+
+  it("A11 downloadFile returns a file in a File field", async () => {
+    const task = await client.getTask(taskOid!);
+    const value = task[FILE_FIELD] as QuireAttachment[] | undefined;
+    const third = value?.find((f) => f.name === "third.md");
+
+    const file = await client.downloadFile(third!.url);
+    expect(file.status).toBe(200);
+    expect(new TextDecoder().decode(file.bytes)).toBe("third");
+    expect(file.name).toBe("third.md");
   });
 });
