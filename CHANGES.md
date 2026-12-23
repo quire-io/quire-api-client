@@ -6,6 +6,32 @@
     - `options.return` is still accepted, so existing calls compile, but it is `@deprecated` and ignored. `dryRun` works as before, and a dry-run answers the same slots.
     - Code that reads `id` from a slot no longer compiles; it was always `undefined`. Keep the IDs of the refs you sent if you need them.
     - On the wire, the only change is that `?return=compact` is no longer sent; the response is the same.
+- **`QuireApiError`** — an API failure of a `QuireClient` call now throws this subclass of `Error`, with the HTTP `status`, the `code` of Quire's JSON body (undefined when the body isn't one) and `retryAfter`, the `Retry-After` header in seconds. Tell failures apart by these instead of matching on the message.
+    - `message` is unchanged. `name` is `QuireApiError` where it was `Error`, so `String(err)` and the first line of `stack` start with it.
+    - `QuireAuthRevokedError` and `QuireTokenRefreshError` are as before, and aren't subclasses of it. `exchangeCode` and `revokeToken` still throw a plain `Error`.
+- **`timeout`** — a new option of `QuireClient`: give up on an API request after this many milliseconds, with a `TimeoutError`. It counts the whole request: a token refresh, the retry after a `401`, and reading the response. File uploads and downloads count too. Off by default. The README has a section on it.
+- **`signal` on `exchangeCode` and `refreshTokens`** — an `AbortSignal` passed to `fetch`, as `revokeToken` takes.
+- **Project list filters** — `listProjects` and `listProjectsByOrg` take `{ archived, addTask }`: `archived: true` lists archived projects too, and `addTask: true` only those the user can add tasks to, sent as `?add-task=`. The type is exported as `QuireProjectListOptions`.
+- **Task writes:**
+    - `createTask`, `createSubtask` and `createTaskRelative` take `status`, `successors`, `asUser`, and `tasks` to create subtasks along with the task. `customFields` of the nested `tasks` are flattened at every level, as on bulk-add.
+    - `updateTask` takes `asUser`, and `successors`, which replaces the whole list.
+- **Storage** — `listStorage`, `getStorage`, `setStorage` and `deleteStorage` keep the app's own data with the authorization, as JSON values by key. The README has a section on it.
+- **`listUsers`** — the current user and their colleagues (`GET /user/list`).
+- **More fields:**
+    - `createTag` takes `global`.
+    - The create and update methods of sublists, documents and chats take `id`, `image` and `iconColor`, as those of insights and dashboards do, and `updateInsight` takes `id`.
+    - `createSublist` and `createDocument` take `partner`.
+- **`compact` on the remaining writes and the task lists** — `{ compact: true }` sends `?return=compact`, and Quire answers with only the record's identifiers. It was on the main task and comment writes and on creating a reminder; now also on:
+    - the create, update and undo-remove methods of sublists, documents, chats, insights and dashboards, and `updateSublistMembership`: `{ oid, id }`
+    - `updateOrganization` and `updateProject`: `{ oid, id }`
+    - `completeTask` and `undoRemoveTask`: `{ oid, id }`; `undoRemoveComment`, `createTag`, `updateTag` and `updateReminder`: `{ oid }`
+    - the add, update, rename and move methods of project and insight fields: `{ name }`
+    - `addProjectApprovalCategory` and `updateProjectApprovalCategory`: `{ id }`; `createStatus` and `updateStatus`: `{ value }`
+    - `listTasks` and `listSubtasks`: `{ oid, id }` per task, plus the last one's `cursor`, exported as `QuireCompactTaskItem`
+
+    The result type follows the option, so calls without it are typed as before. These methods are generic now: `ReturnType<QuireClient["createTag"]>`, say, also covers the compact result; use `QuireTag`.
+- **`require()` finds the package** — `exports` has a `default` condition, so `require("@quire-io/api-client")` loads it on Node 20.19+ and 22.12+, which can `require` an ES module; it was `ERR_PACKAGE_PATH_NOT_EXPORTED`. `import` is as before.
+- Without the new options and parameters, nothing changes on the wire, but for `bulkRemoveTasks` above.
 
 ## 1.2.13 — 2026-12-17
 
