@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.14 — 2026-12-23
 
 - **Fix: `bulkRemoveTasks`' result type** — it typed a slot as `{ oid, id? }`, a full `QuireTask` or `null`, and sent `?return=compact` by default. `DELETE /task/bulk-remove` ignores `?return=` and answers one slot per submitted ref: `{ oid }` of the removed task, or `null` for one Quire didn't find (already removed, never existed, or removed with an earlier item's subtree). There is no `id` and no full record, whatever `return` says. The method now resolves to `Array<{ oid: string } | null>` and sends no `return` param. Covered by TBD1, TBD2 and TBDRY3.
     - `options.return` is still accepted, so existing calls compile, but it is `@deprecated` and ignored. `dryRun` works as before, and a dry-run answers the same slots.
@@ -12,6 +12,7 @@
 - **`timeout`** — a new option of `QuireClient`: give up on an API request after this many milliseconds, with a `TimeoutError`. It counts the whole request: a token refresh, the retry after a `401`, and reading the response. File uploads and downloads count too. Off by default. The README has a section on it.
 - **`signal` on `exchangeCode` and `refreshTokens`** — an `AbortSignal` passed to `fetch`, as `revokeToken` takes.
 - **Project list filters** — `listProjects` and `listProjectsByOrg` take `{ archived, addTask }`: `archived: true` lists archived projects too, and `addTask: true` only those the user can add tasks to, sent as `?add-task=`. The type is exported as `QuireProjectListOptions`.
+    - `listProjectsByOrg` has an optional second parameter now, so passing the method itself to `.map()` no longer compiles: the index would land there. Wrap it in an arrow function.
 - **Task writes:**
     - `createTask`, `createSubtask` and `createTaskRelative` take `status`, `successors`, `asUser`, and `tasks` to create subtasks along with the task. `customFields` of the nested `tasks` are flattened at every level, as on bulk-add.
     - `updateTask` takes `asUser`, and `successors`, which replaces the whole list.
