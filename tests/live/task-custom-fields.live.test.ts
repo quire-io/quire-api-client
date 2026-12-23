@@ -14,7 +14,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import type { QuireTask } from "../../src/index.js";
-import { hasTokens, liveClient, rawApi, readEnv, runTag } from "./helpers.js";
+import { hasTokens, liveClient, readEnv, runTag } from "./helpers.js";
 
 interface TaskWithCustomFields extends QuireTask {
   Cost?: number;
@@ -76,28 +76,25 @@ describe.skipIf(!hasTokens)("Live API — task custom fields", () => {
     await client.deleteTask(created.oid);
   });
 
-  // Contract note (discovered 2026-04-21) — per-type clear behavior:
+  // Contract note (updated 2026-12-23) — per-type clear behavior:
   //   Paragraph: null OR "" → cleared (undefined on GET)
   //   Currency:  null → cleared; "" → 400
-  //   Duration:  null → 400 "Invalid value for `Work time`: null";
-  //              "" → 400; 0 → stored as 0 (no way to truly unset)
-  //
-  // Use rawApi for the 400 assertion on Duration — QuireClient throws on
-  // 4xx, which hides the status code.
-  it("T20 null clears Paragraph + Currency; Duration 400s on null and rounds-trips 0", async () => {
+  //   Duration:  null → cleared (it was 400); "" → 400; 0 → stored as 0
+  it("T20 null clears Paragraph, Currency and Duration; Duration round-trips 0", async () => {
+    const before = (await client.getTask(taskOid)) as TaskWithCustomFields;
+    expect(before["Work time"]).toBe(3600);
+
     const cleared = (await client.updateTask(taskOid, {
-      customFields: { Cost: null, Note: null },
+      customFields: { Cost: null, Note: null, "Work time": null },
     })) as TaskWithCustomFields;
     expect(cleared.Cost).toBeUndefined();
     expect(cleared.Note).toBeUndefined();
+    expect(cleared["Work time"]).toBeUndefined();
 
-    const badDuration = await rawApi<{ code: number; message: string }>(
-      "PUT",
-      `/task/${taskOid}`,
-      { "Work time": null },
-    );
-    expect(badDuration.status).toBe(400);
-    expect(badDuration.data.message).toMatch(/Invalid value for/);
+    const got = (await client.getTask(taskOid)) as TaskWithCustomFields;
+    expect(got.Cost).toBeUndefined();
+    expect(got.Note).toBeUndefined();
+    expect(got["Work time"]).toBeUndefined();
 
     const reset = (await client.updateTask(taskOid, {
       customFields: { "Work time": 0 },
