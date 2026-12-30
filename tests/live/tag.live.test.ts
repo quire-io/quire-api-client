@@ -32,7 +32,7 @@ describe.skipIf(!hasTokens)("Live API — /tag", () => {
     const t = await client.createTag(PROJECT_OID, { name: TAG_NAME });
     tagOid = t.oid; // before the asserts, so afterAll removes it if one fails
     expect(t.oid).toBeTruthy();
-    expect(t.nameText ?? t.name).toBe(TAG_NAME);
+    expect(t.name).toBe(TAG_NAME);
     expect(t.color).toMatch(/^[0-5][0-7]$/);
     // A user object — the bare OID it was until zkoss/boeneo#26017.
     expect(t.createdBy?.oid).toBeTruthy();
@@ -67,7 +67,7 @@ describe.skipIf(!hasTokens)("Live API — /tag", () => {
       name: `${TAG_NAME}-renamed`,
       color: "34",
     });
-    expect(t.nameText ?? t.name).toBe(`${TAG_NAME}-renamed`);
+    expect(t.name).toBe(`${TAG_NAME}-renamed`);
     expect(t.color).toBe("34");
   });
 
@@ -88,6 +88,6 @@ describe.skipIf(!hasTokens)("Live API — /tag", () => {
 
   it("TAG4 listTags no longer contains the deleted tag", async () => {
     const tags = await client.listTags(PROJECT_OID);
-    expect(tags.some((t) => (t.nameText ?? t.name) === TAG_NAME)).toBe(false);
+    expect(tags.some((t) => t.name === TAG_NAME)).toBe(false);
   });
 });

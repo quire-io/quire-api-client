@@ -74,10 +74,27 @@ export interface QuireUser {
   website?: string;
   // IETF BCP 47 language tag (e.g. "en", "zh-TW"). Added Oct 30 2025.
   locale?: string;
-  // IANA tz database name (e.g. "Asia/Taipei"). Added Oct 30 2025.
-  timeZone?: string;
+  // The current user's time zone: `name` is an IANA tz database name (e.g.
+  // "Asia/Taipei") and `offset` the minutes from UTC (e.g. 480). Omitted for
+  // other users. Added Oct 30 2025.
+  timeZone?: { offset: number; name: string };
   [key: string]: unknown;
 }
+
+// ---------------------------------------------------------------------------
+// Subscription — of an organization, also given on its projects
+// ---------------------------------------------------------------------------
+
+// Free plan returns `{ plan: "Free" }` — `due` and `expired` only appear on
+// paid subscriptions. See tests/live/subscription.live.test.ts.
+export type QuireSubscription = {
+  plan: string;
+  due?: string;
+  expired?: boolean;
+  // Bit flags for the app features the subscription includes, omitted when
+  // there are none. The API doc doesn't describe them: go by `plan`.
+  options?: number;
+};
 
 // ---------------------------------------------------------------------------
 // Organization
@@ -96,9 +113,9 @@ export interface QuireOrganization {
   descriptionHtml?: string;
   email?: string;
   website?: string;
-  // Free plan returns `{ plan: "Free" }` — `due` and `expired` only appear
-  // on paid subscriptions. Verified via tests/quire_api/subscription.test.ts.
-  subscription?: { plan: string; due?: string; expired?: boolean };
+  // Only when getting one organization; omitted from listOrganizations and
+  // updateOrganization.
+  subscription?: QuireSubscription;
   followers?: { oid: string; id: string; name: string }[];
   createdBy?: { oid: string; id: string; name: string };
   createdAt?: string;
@@ -121,8 +138,13 @@ export interface QuireProject {
   description?: string;
   descriptionText?: string;
   descriptionHtml?: string;
+  /** @deprecated Never returned: a project has no email. */
   email?: string;
+  /** @deprecated Never returned: a project has no website. */
   website?: string;
+  // Its organization's. Only when getting one project; omitted from the
+  // project lists and updateProject.
+  subscription?: QuireSubscription;
   // Dates only, `yyyy-MM-dd` (Oct 30 2026); omitted when not set.
   start?: string;
   due?: string;
@@ -425,7 +447,8 @@ export interface QuireTask {
   externalLinks?: unknown[];
   effort?: unknown;
   createdBy?: { oid: string; id: string; name: string };
-  editedBy?: { oid: string; id: string; name: string };
+  // Null until the task is edited, e.g. in what createTask resolves to.
+  editedBy?: { oid: string; id: string; name: string } | null;
   [key: string]: unknown;
 }
 
@@ -462,14 +485,27 @@ export interface QuireTimelog {
 export interface QuireTag {
   oid: string;
   name: string;
+  /** @deprecated Never returned for a tag: use `name`. */
   nameText?: string;
+  /** @deprecated Never returned for a tag: use `name`. */
   nameHtml?: string;
   color?: string;
+  /** @deprecated Never returned: a tag has no page of its own. */
   url?: string;
   // true: available across the organization's projects; false: limited to
   // one project. Change it on updateTag (Nov 13 2026) — see its `global` /
   // `project`.
   global?: boolean;
+  // The project the tag is limited to. A global tag has the project it was
+  // listed from or created in, and null when it is got by its OID.
+  project?: {
+    oid: string;
+    id: string;
+    name: string;
+    url?: string;
+    image?: string;
+    iconColor?: string;
+  } | null;
   createdBy?: { oid: string; id: string; name: string };
   createdAt?: string;
   [key: string]: unknown;

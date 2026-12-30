@@ -89,6 +89,7 @@ export type {
   QuireReminderOwnerType,
   QuireStatus,
   QuireSublist,
+  QuireSubscription,
   QuireTag,
   QuireTask,
   QuireTaskNode,
