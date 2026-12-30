@@ -457,6 +457,27 @@ describe.skipIf(!hasTokens)("Live API — /project/*-appv-cat (approval categori
     expect(res.claimerRefs).toEqual([]);
   });
 
+  // Dec 30 2026: a user the project doesn't have is 400, and nothing is
+  // saved; update used to drop it, which could leave [].
+  it("PAC4b takes \"me\" and an ID, and rejects an unknown user", async () => {
+    const me = await client.getMe();
+    const res = await client.updateProjectApprovalCategory(PROJECT_OID, catId, {
+      claimers: ["me"],
+      approvers: [me.id],
+    });
+    expect(res.claimers).toEqual([me.oid]);
+    expect(res.approvers).toEqual([me.oid]);
+
+    await expect(
+      client.updateProjectApprovalCategory(PROJECT_OID, catId, {
+        claimers: ["me", `${runTag}-nobody`],
+      }),
+    ).rejects.toThrow(/Quire API error 400/);
+    const project = await client.getProject(PROJECT_OID);
+    const kept = project.approvalCategories?.find((cat) => cat.id === catId);
+    expect(kept?.claimers).toEqual([me.oid]);
+  });
+
   it("PAC5 removeProjectApprovalCategory removes it (no body)", async () => {
     await client.removeProjectApprovalCategory(PROJECT_OID, catId);
 

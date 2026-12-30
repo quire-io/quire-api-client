@@ -1,3 +1,5 @@
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, it, expect, expectTypeOf, vi, beforeEach, afterEach } from "vitest";
 import { QuireClient } from "../client.js";
 import {
@@ -9,6 +11,7 @@ import type {
   QuireChat,
   QuireCompactRef,
   QuireCompactTaskItem,
+  QuireProject,
   QuireTask,
 } from "../types.js";
 
@@ -1925,5 +1928,151 @@ describe("storage", () => {
     await expect(mkClient().deleteStorage("k")).resolves.toBeUndefined();
     expect(lastCall()[0]).toBe("https://quire.io/api/storage/k");
     expect(lastCall()[1].method).toBe("DELETE");
+  });
+});
+
+// Dec 30 2026: an upload without a Content-Length is 411, and a 5th at once
+// with the same token is 429. A real server, as only `fetch` knows whether
+// the body goes out chunked.
+describe("uploads", () => {
+  type Sent = { url?: string; headers: IncomingHttpHeaders; length: number };
+  let sent: Sent[];
+  let statuses: number[]; // of the next responses; 200 once used up
+  let client: QuireClient;
+  let close: () => void;
+
+  beforeEach(async () => {
+    sent = [];
+    statuses = [];
+    const server = createServer((req, res) => {
+      let length = 0;
+      req.on("data", (chunk: Buffer) => (length += chunk.length));
+      req.on("end", () => {
+        sent.push({ url: req.url, headers: req.headers, length });
+        const status = statuses.shift() ?? 200;
+        res.writeHead(status, {
+          "content-type": "application/json",
+          ...(status === 429 ? { "retry-after": "30" } : {}),
+        });
+        res.end(JSON.stringify(status === 200 ? { name: "f" } : { code: status, message: "No." }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    close = () => {
+      server.closeAllConnections();
+      server.close();
+    };
+    client = new QuireClient({
+      tokens: mkTokens(),
+      apiServer: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      refreshTokens: async () => mkTokens(),
+    });
+  });
+
+  afterEach(() => close());
+
+  it("carry a Content-Length, never chunked, for every kind of bytes", async () => {
+    const kinds: [Uint8Array, number][] = [
+      [new Uint8Array(3_000_000), 3_000_000],
+      [Buffer.from("héllo"), 6],
+      [new Uint8Array(100).subarray(10, 30), 20],
+      [new Uint8Array(0), 0],
+    ];
+    for (const [bytes, size] of kinds) {
+      sent = [];
+      await client.attachTaskFile("t", "f.pdf", bytes, "application/pdf");
+      await client.attachTaskFileByProjectAndId("p", 1, "f.pdf", bytes, "application/pdf");
+      await client.attachCommentFile("c", "f.pdf", bytes, "application/pdf");
+      expect(sent.map((s) => s.url)).toEqual([
+        "/api/task/attach/t/f.pdf",
+        "/api/task/attach/id/p/1/f.pdf",
+        "/api/comment/attach/c/f.pdf",
+      ]);
+      for (const { headers, length } of sent) {
+        expect(headers["content-length"]).toBe(String(size));
+        expect(headers["transfer-encoding"]).toBeUndefined();
+        expect(headers["content-type"]).toBe("application/pdf");
+        expect(length).toBe(size);
+      }
+    }
+  });
+
+  it("send the whole file again after a 401 and a refresh", async () => {
+    statuses = [401];
+    await client.attachTaskFile("t", "f", new Uint8Array(1000), "text/plain");
+    expect(sent.map((s) => [s.headers["content-length"], s.length])).toEqual([
+      ["1000", 1000],
+      ["1000", 1000],
+    ]);
+  });
+
+  it("throw a 429 with retryAfter, without a retry", async () => {
+    statuses = [429];
+    const err = await client
+      .attachTaskFile("t", "f", new Uint8Array(10), "text/plain")
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(QuireApiError);
+    expect(err).toMatchObject({ status: 429, retryAfter: 30 });
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("what the API takes and returns (Dec 30 2026)", () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    fetchMock = vi.fn().mockImplementation(async () => jsonResponse({}));
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const c = new QuireClient({ tokens: mkTokens(), apiServer });
+
+  async function wire(call: Promise<unknown>): Promise<unknown> {
+    await call;
+    const [, init] = fetchMock.mock.calls.at(-1)! as [string, RequestInit];
+    return JSON.parse(init.body as string);
+  }
+
+  it("claimers and approvers go out as given: users, [], null, or left out", async () => {
+    const users = { claimers: ["me", "bob@example.com"], approvers: [] };
+    expect(await wire(c.addProjectApprovalCategory("p", { id: "a", name: "A", ...users }))).toEqual({
+      id: "a",
+      name: "A",
+      ...users,
+    });
+    expect(await wire(c.updateProjectApprovalCategory("p", "a", { claimers: null }))).toEqual({
+      claimers: null,
+    });
+  });
+
+  it("takes a number as priority, a status without color, and null where it means the default", async () => {
+    expect(await wire(c.createTask("p", { name: "N", priority: 2 }))).toEqual({ name: "N", priority: 2 });
+    expect(await wire(c.updateTask("t", { priority: -1 }))).toEqual({ priority: -1 });
+    expect(await wire(c.updateTask("t", { priority: "High" }))).toEqual({ priority: "High" });
+    expect(await wire(c.createStatus("p", { name: "S", value: 50 }))).toEqual({ name: "S", value: 50 });
+    expect(await wire(c.createSublist("project", "p", { name: "L", members: null }))).toEqual({
+      name: "L",
+      members: null,
+    });
+    const log = { start: "2026-12-30T01:00:00Z", end: "2026-12-30T02:00:00Z" };
+    const none = { user: null, billable: null, note: null };
+    expect(await wire(c.addTaskTimelog("t", { ...log, ...none }))).toEqual({ ...log, ...none });
+    expect(await wire(c.updateTaskTimelog("t", log, { start: null, end: null, user: null }))).toEqual({
+      start: null,
+      end: null,
+      user: null,
+    });
+  });
+
+  it("types what Quire returns", () => {
+    expectTypeOf<QuireTask["cursor"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<null>().toMatchTypeOf<QuireTask["parent"]>();
+    expectTypeOf<{ oid: string; name: string; color: string }[]>().toMatchTypeOf<QuireTask["tags"]>();
+    expectTypeOf<QuireTask["childCount"]>().toEqualTypeOf<number | undefined>();
+    expectTypeOf<QuireProject["taskCount"]>().toEqualTypeOf<number | undefined>();
   });
 });

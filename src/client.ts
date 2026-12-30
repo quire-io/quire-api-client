@@ -1070,6 +1070,14 @@ export class QuireClient {
   // id. The id is part of the POST body (not URL-derived like field names).
   // Response shape: QuireApprovalCategory; claimers / approvers keys are
   // omitted when the roster is "anyone" (internal null).
+  //
+  // `claimers` (who can request an approval) and `approvers` (who can answer
+  // one) are lists of users, each an OID, ID, email or `"me"`; `[]` is the
+  // project's admins only, and null anyone. Since the Dec 30 2026 server
+  // release each must be a user in the project or in one of its external
+  // teams, or the call is 400 and nothing is saved. Before, only an OID
+  // worked: add stored any other value as it was, and update dropped it,
+  // which could leave `[]`. Responses always give OIDs.
   // -----------------------------------------------------------------------
 
   // An `id` already in use is 409 since Oct 30 2026; it was 200 with the
@@ -1079,6 +1087,7 @@ export class QuireClient {
     body: {
       id: string;
       name: string;
+      // Leaving either out means anyone, as null does.
       claimers?: string[] | null;
       approvers?: string[] | null;
     },
@@ -1092,7 +1101,8 @@ export class QuireClient {
   }
 
   // Partial update — server requires at least one of name / claimers /
-  // approvers and preserves any omitted key's current value.
+  // approvers and preserves any omitted key's current value. So leaving
+  // `claimers` or `approvers` out keeps the list; null opens it to anyone.
   async updateProjectApprovalCategory<const Compact extends boolean = false>(
     projectOid: string,
     categoryId: string,
@@ -1314,7 +1324,8 @@ export class QuireClient {
       description?: string;
       due?: string;
       start?: string;
-      priority?: string;
+      // -1 (Low) to 2 (Urgent), or the name in English.
+      priority?: number | string;
       // One of the project's status values (listStatuses), 400 otherwise;
       // 100 creates it completed. Default 0.
       status?: number;
@@ -1388,7 +1399,8 @@ export class QuireClient {
       description?: string;
       due?: string;
       start?: string;
-      priority?: string;
+      // -1 (Low) to 2 (Urgent), or the name in English.
+      priority?: number | string;
       // See createTask.
       status?: number;
       tags?: string[];
@@ -1404,7 +1416,8 @@ export class QuireClient {
       milestone?: boolean;
       section?: boolean;
       recurrence?: QuireRecurrence;
-      // See createTask.
+      // See createTask. Under a parent that is shared with a team, `partner`
+      // can only be that team, which the subtask gets anyway; another is 400.
       peekaboo?: boolean | number | string;
       partner?: string;
       sourceRef?: Record<string, unknown>;
@@ -1434,7 +1447,8 @@ export class QuireClient {
       description?: string;
       due?: string;
       start?: string;
-      priority?: string;
+      // -1 (Low) to 2 (Urgent), or the name in English.
+      priority?: number | string;
       // See createTask.
       status?: number;
       tags?: string[];
@@ -1450,7 +1464,8 @@ export class QuireClient {
       milestone?: boolean;
       section?: boolean;
       recurrence?: QuireRecurrence;
-      // See createTask.
+      // See createTask. Under a parent that is shared with a team, `partner`
+      // can only be that team, which the subtask gets anyway; another is 400.
       peekaboo?: boolean | number | string;
       partner?: string;
       sourceRef?: Record<string, unknown>;
@@ -1483,7 +1498,8 @@ export class QuireClient {
       // "" to null before reaching here.
       due?: string | null;
       start?: string | null;
-      priority?: string;
+      // -1 (Low) to 2 (Urgent), or the name in English.
+      priority?: number | string;
       status?: number;
       tags?: string[];
       assignees?: string[];
@@ -1509,7 +1525,9 @@ export class QuireClient {
       // or `"app"` for the app on your behalf): anyone else is 403, even
       // along with yourself, and `followers` takes edit access even as
       // `["me"]` (Oct 30 2026). Only following or unfollowing doesn't
-      // change `editedAt`.
+      // change `editedAt`. An app without the permission to manage tasks may
+      // also remove its own follower, `"app"` and its `app|…` forms, but not
+      // remove or mute another app's (403) (Dec 30 2026).
       //
       // A removed user who still gets the task as an assignee or through
       // the project is muted (`QuireTask.mutes`), so they stop getting
@@ -1544,16 +1562,22 @@ export class QuireClient {
       // epoch, or `2026-11-04T09:30Z`; a date only is 6 AM that day in the
       // user's time zone). A past time is 400. Until Nov 3 2026 every
       // integer was read as ms since the epoch, so `7` showed the task again
-      // at once (zkoss/boeneo#26130). `false` unarchives it, along with its
-      // archived ancestors and descendants (zkoss/boeneo#24491 fixed the 500
-      // it used to be; see TP3). Archiving an archived task is a no-op, so
-      // to change its reshow time, send `false` first.
+      // at once. `false` unarchives it, along with its archived ancestors and
+      // descendants (TP3).
+      //
+      // On a task already hidden, any value but `false` changes when it shows
+      // again (`true`: never), along with the subtasks hidden with it. It was
+      // ignored before the Dec 30 2026 server release. A subtask can't show
+      // again before its hidden parent: an earlier time is 400, as is any
+      // time if the parent is hidden indefinitely.
       peekaboo?: boolean | number | string;
       // Recurrence spec — pass a full rule to set/replace (Quire replaces, it
       // does NOT merge), pass `null` to clear an existing recurrence. See
       // docs/quire-recurring.md and TR8 / TR9 in tests/quire_api/task.test.ts.
       recurrence?: QuireRecurrence | null;
       // See createTask. The API can't take a task off its team: null is 400.
+      // So is another team than its parent's for a subtask of a task shared
+      // with one: it belongs to the same team (Dec 30 2026).
       partner?: string;
       // See createTask. Replaces the stored object as a whole, so keys left
       // out are removed — another app's included; read the task first to
@@ -1561,7 +1585,9 @@ export class QuireClient {
       sourceRef?: Record<string, unknown> | null;
       // Custom-field values keyed by display name. flattenCustomFields
       // rewrites this into top-level body keys before send — that's Quire's
-      // wire format. See https://quire.io/dev/api/ → Update task.
+      // wire format. See https://quire.io/dev/api/ → Update task. null clears
+      // a field; for a Date or Duration it was 400 before Dec 30 2026. A
+      // Hyperlink or Email is cut at 600 characters, and a Text at 65,536.
       customFields?: Record<string, unknown>;
       // `true` marks the update as the app's, not the authorizing user's.
       asUser?: boolean;
@@ -1620,6 +1646,10 @@ export class QuireClient {
   // Since Oct 30 2026, going over the target's task or storage limit, or
   // bringing reminders into a plan without them, is 402 with body `code`
   // 469, where it was 400; a caller who can't move the task gets 403 first.
+  //
+  // Since Dec 30 2026 it is also 403, and nothing is moved, if the task or
+  // one of its subtasks has content that the caller can't read and that
+  // moving would expose or lose.
   async transferTask<const Compact extends boolean = false>(
     taskOid: string,
     params: {
@@ -1821,7 +1851,9 @@ export class QuireClient {
   }
 
   // PUT /task/bulk-transfer/{sourceProjectOid}?project=<target>&… — same
-  // per-aspect remap flags as single-task transfer; refs in the body.
+  // per-aspect remap flags as single-task transfer; refs in the body. One
+  // task with content the caller can't read (see transferTask) is 403 for
+  // the whole batch.
   async bulkTransferTasks(
     sourceProjectOid: string,
     refs: Array<string | number>,
@@ -1905,9 +1937,10 @@ export class QuireClient {
     body: {
       start: string;
       end: string;
-      user?: string;
-      billable?: boolean;
-      note?: string;
+      // Omitted or null: the authorizing user; billable; no note.
+      user?: string | null;
+      billable?: boolean | null;
+      note?: string | null;
     },
   ): Promise<QuireTimelog[]> {
     return this.fetch<QuireTimelog[]>(`/task/add-timelog/${taskOid}`, {
@@ -1924,9 +1957,9 @@ export class QuireClient {
     taskOid: string,
     target: { start: string; end: string; user?: string },
     body: {
-      start?: string;
-      end?: string;
-      user?: string;
+      start?: string | null;
+      end?: string | null;
+      user?: string | null;
       billable?: boolean | null;
       note?: string | null;
     },
@@ -1966,15 +1999,23 @@ export class QuireClient {
   }
 
   // POST /task/attach/{taskOid}/{filename} — raw bytes in the request body,
-  // not multipart, not JSON. The server forwards Content-Type to S3 and uses
-  // Content-Length for quota gating; both are derived from the Uint8Array
-  // by the runtime. Filename in the URL is path-segment-encoded, and the
+  // not multipart, not JSON. Filename in the URL is path-segment-encoded, and the
   // server decodes it (since Oct 23 2026; before, `My Report.md` was saved
   // as `My%20Report.md`). It rejects names containing `/` or `\`. Verified
   // by A1/A2 in
   // tests/quire_api/attachment.test.ts. Server response is the freshly-
   // attached entry — its `url` is absolute on this endpoint.
   // `field` uploads into a File custom field instead; see attachQuery.
+  //
+  // Since Dec 30 2026, for the three attach methods:
+  //   - An upload without a Content-Length is 411. `fetch` sends the size of
+  //     a Uint8Array, so these methods always have one. A stream would go
+  //     out chunked, so `bytes` isn't one.
+  //   - At most 4 uploads with the same token run at once; another is 429
+  //     with `Retry-After: 30`. The client doesn't retry it.
+  //   - A file can be as large as the plan allows (else 402 with body `code`
+  //     469), up to 5 GB (else 413), and take up to 30 minutes (else 408).
+  //     Node's `fetch` may give up sooner: see the README.
   async attachTaskFile(
     taskOid: string,
     filename: string,
@@ -2277,7 +2318,7 @@ export class QuireClient {
       // otherwise `400`, rather than the silent drop `assignees` does.
       // Cannot be combined with `partner` (`400`). Create-only: there is no
       // way to change it afterwards.
-      members?: string[];
+      members?: string[] | null;
       // Hide this record from guests and from the visitors of a public
       // project or of a share link (Oct 15 2026). A choice only while
       // `members` and `partner` are both null (default false); with either
@@ -2408,6 +2449,11 @@ export class QuireClient {
   // `asUser: true` records the app, not the authorizing user, as the one
   // who made the change: `editedBy` when `description` changes, `pinBy`
   // when the comment is pinned.
+  //
+  // Changing someone else's comment takes the permission to. Since Dec 30
+  // 2026 an app can also change the `description` of a comment it posted
+  // with `asUser` for the same user, whatever its permissions, but not pin
+  // or delete it: for that, the comment is someone else's.
   async updateComment<const Compact extends boolean = false>(
     commentOid: string,
     body: {
@@ -2503,7 +2549,8 @@ export class QuireClient {
   // change.
   async createStatus<const Compact extends boolean = false>(
     projectIdOrOid: string,
-    body: { name: string; color: string; value: number },
+    // Without `color`, Quire picks one.
+    body: { name: string; color?: string; value: number },
     options?: { compact?: Compact },
   ): Promise<CompactResult<Compact, Pick<QuireStatus, "value">, QuireStatus>> {
     const qs = options?.compact ? "?return=compact" : "";
@@ -2596,7 +2643,7 @@ export class QuireClient {
       // otherwise `400`, rather than the silent drop `assignees` does.
       // Cannot be combined with `partner` (`400`). Create-only: there is no
       // way to change it afterwards.
-      members?: string[];
+      members?: string[] | null;
       // Hide this record from guests and from the visitors of a public
       // project or of a share link (Oct 15 2026). A choice only while
       // `members` and `partner` are both null (default false); with either
@@ -2694,7 +2741,7 @@ export class QuireClient {
       // otherwise `400`, rather than the silent drop `assignees` does.
       // Cannot be combined with `partner` (`400`). Create-only: there is no
       // way to change it afterwards.
-      members?: string[];
+      members?: string[] | null;
       // Hide this record from guests and from the visitors of a public
       // project or of a share link (Oct 15 2026). A choice only while
       // `members` and `partner` are both null (default false); with either
@@ -2819,7 +2866,7 @@ export class QuireClient {
       // otherwise `400`, rather than the silent drop `assignees` does.
       // Cannot be combined with `partner` (`400`). Create-only: there is no
       // way to change it afterwards.
-      members?: string[];
+      members?: string[] | null;
       // Hide this record from guests and from the visitors of a public
       // project or of a share link (Oct 15 2026). A choice only while
       // `members` and `partner` are both null (default false); with either
@@ -3013,7 +3060,7 @@ export class QuireClient {
       // otherwise `400`, rather than the silent drop `assignees` does.
       // Cannot be combined with `partner` (`400`). Create-only: there is no
       // way to change it afterwards.
-      members?: string[];
+      members?: string[] | null;
       // Hide this record from guests and from the visitors of a public
       // project or of a share link (Oct 15 2026). A choice only while
       // `members` and `partner` are both null (default false); with either
@@ -3348,7 +3395,7 @@ export interface QuireCreateReminderBody {
    * team — or it is 400 naming them (Oct 30 2026). A personal reminder
    * (owner `-`) is always yours alone, so nobody else can be named.
    */
-  members?: string[];
+  members?: string[] | null;
 }
 
 export interface QuireReminderListOptions {

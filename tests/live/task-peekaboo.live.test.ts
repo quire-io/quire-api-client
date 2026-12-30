@@ -1,5 +1,5 @@
 /**
- * Live API tests for peekaboo (TP1-TP8) — temporarily hide a task with an
+ * Live API tests for peekaboo (TP1-TP10) — temporarily hide a task with an
  * optional auto-reshow time.
  *
  * Wire contract (Nov 3 2026), the same on POST and PUT /api/task:
@@ -13,6 +13,8 @@
  *                         date only for 6 AM that day in the user's zone
  *     - a past time     → 400 (e.g. one in seconds)
  *     - false           → unarchive (clears archivedAt / reshowAt).
+ *   On a task already hidden, any value but `false` changes `reshowAt`
+ *   (Dec 30 2026); it was ignored.
  *
  * Response shape: the task serializer surfaces `archivedAt` / `reshowAt`
  * when set, and derives `peekaboo: true` whenever archivedAt is non-null.
@@ -165,5 +167,29 @@ describe.skipIf(!hasTokens)("Live API — peekaboo", () => {
     });
     createdOids.push(byString.oid);
     expect(Date.parse(byString.reshowAt as string)).toBe(Date.parse(target));
+  });
+
+  // Dec 30 2026: it was ignored.
+  it("TP9 peekaboo on a hidden task changes when it shows again", async () => {
+    const task = await createTask();
+    await client.updateTask(task.oid, { peekaboo: utcMinute(Date.now() + 3 * DAY_MS) });
+
+    const later = utcMinute(Date.now() + 5 * DAY_MS);
+    const moved = await client.updateTask(task.oid, { peekaboo: later });
+    expect(Date.parse(moved.reshowAt as string)).toBe(Date.parse(later));
+
+    const never = await client.updateTask(task.oid, { peekaboo: true });
+    expect(never.peekaboo).toBe(true);
+    expect(never.reshowAt).toBeUndefined();
+  });
+
+  it("TP10 a subtask can't show again before its hidden parent (400)", async () => {
+    const parent = await createTask();
+    const child = await client.createSubtask(parent.oid, { name: `${runTag}-peekaboo-sub` });
+    await client.updateTask(parent.oid, { peekaboo: utcMinute(Date.now() + 5 * DAY_MS) });
+
+    await expect(
+      client.updateTask(child.oid, { peekaboo: utcMinute(Date.now() + 3 * DAY_MS) }),
+    ).rejects.toThrow(/Quire API error 400/);
   });
 });

@@ -15,8 +15,10 @@
  *     plan limit: only resubscribing clears it, and no upgrade path within
  *     the current plan applies.
  *   - 403 with `code: 471` → the account is temporarily blocked.
- *   - 429 → the per-minute / per-hour API rate limit, and only that. Always
- *     carries `Retry-After`.
+ *   - 429 → the per-minute / per-hour API rate limit, or a 5th file upload
+ *     or download at once with the same token. Always carries `Retry-After`.
+ *   - 411 / 413 → a file upload without a `Content-Length`, or over 5 GB.
+ *     413 is also a request over 1 MB or a storage value over 4 KiB.
  *   - 409 / 408 → JSON whose `code` echoes the status since Oct 30 2026
  *     (it was 400 / 500). 409 is a value in use, such as a status value
  *     or an approval category's id.
@@ -40,6 +42,7 @@ const STATUS_HINTS: Readonly<Record<number, string>> = Object.freeze({
   403: "forbidden — missing Authorization header or insufficient OAuth scope",
   404: "not found — resource may have been deleted or the OID/ID is wrong",
   409: "conflict",
+  413: "content too large",
   429: "rate limited",
 });
 

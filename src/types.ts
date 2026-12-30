@@ -29,6 +29,8 @@ export interface QuireTokens {
 export interface QuireEnumValue {
   value: number;
   name: string;
+  /** Of a status only: its palette code, such as `35`. */
+  color?: string;
 }
 
 /**
@@ -145,6 +147,7 @@ export interface QuireProject {
   // Its organization's. Only when getting one project; omitted from the
   // project lists and updateProject.
   subscription?: QuireSubscription;
+  editedAt?: string;
   // Dates only, `yyyy-MM-dd` (Oct 30 2026); omitted when not set.
   start?: string;
   due?: string;
@@ -158,6 +161,19 @@ export interface QuireProject {
   // Field is ABSENT (undefined) when no custom category has ever been added —
   // Quire doesn't materialize the Default until the first add-appv-cat call.
   approvalCategories?: QuireApprovalCategory[];
+  organization?: {
+    oid: string;
+    id: string;
+    name: string;
+    url?: string;
+    image?: string;
+    iconColor?: string;
+  };
+  // Tasks in the project: all, those not completed, and those at the top level.
+  taskCount?: number;
+  activeCount?: number;
+  rootCount?: number;
+  attachments?: QuireAttachment[];
   followers?: { oid: string; id: string; name: string }[];
   createdBy?: { oid: string; id: string; name: string };
   createdAt?: string;
@@ -174,6 +190,9 @@ export interface QuireProject {
 // (`options`, `formula`, `resultType`, `lookupType`, etc.).
 // ---------------------------------------------------------------------------
 export interface QuireFieldDefinition {
+  // Only in the result of the add, update, rename and move methods. In the
+  // `fields` of a project or an insight, the key is the name, and the
+  // definition has none.
   name: string;
   /** `text` | `number` | `money` | `date` | `duration` | `select` | `checkbox`
       | `user` | `task` | `hyperlink` | `email` | `formula` | `file` | `lookup` */
@@ -337,7 +356,8 @@ export interface QuireAttachment {
 // byweekday uses 0..6 = Mon..Sun. It's an array for weekly rules and a
 // single int for monthly/yearly "nth-week" rules. byweekno pairs with
 // byweekday for "nth week of the month" ("last" = last week). bydayno is
-// mutually exclusive with byweekno. sincelatest is daily-only. until
+// mutually exclusive with byweekno; 31 is the month's last day.
+// sincelatest is daily-only. until
 // (ISO date) is the only end condition Quire supports. seriesId is
 // server-assigned — omit on writes.
 //
@@ -374,9 +394,13 @@ export interface QuireTask {
   url?: string;
   // Quire returns status and priority as a { value, name } pair on GET
   // responses (e.g. `{ value: 100, name: "Completed" }`, `{ value: 1, name:
-  // "High" }`) even though PUT/POST bodies accept the numeric value or the
+  // "High" }`), a status with its `color` too, even though PUT/POST bodies accept the numeric value or the
   // capitalized name directly. Keep read and write shapes distinct.
   status?: QuireEnumValue;
+  // When the status last changed, and who changed it: null if it never has.
+  toggledAt?: string;
+  toggledBy?: { oid: string; id: string; name: string } | null;
+  /** @deprecated Never returned: a task is completed if `status.value` is 100 or more. */
   complete?: boolean;
   priority?: QuireEnumValue;
   due?: string;
@@ -398,16 +422,18 @@ export interface QuireTask {
   sourceRef?: Record<string, unknown>;
   // The external team the task is shared with, and who shared it. Omitted
   // when it isn't shared with one.
-  partner?: { oid: string; name: string; [key: string]: unknown };
+  // A subtask of such a task belongs to the same team, but has no `partner`
+  // of its own.
+  partner?: { oid: string; name: string; color?: string; [key: string]: unknown };
   partnerBy?: { oid: string; id: string; name: string } | null;
   // Peekaboo (archived) state. `reshowAt` is the auto-reshow timestamp, set
-  // when it was hidden for a number of days or until a time (null means
+  // when it was hidden for a number of days or until a time (omitted means
   // "never auto-reshow"); `peekaboo` is a derived `true` set whenever
   // archivedAt is non-null. See tests/live/task-peekaboo.live.test.ts.
   reshowAt?: string | null;
   peekaboo?: boolean;
   // Recurrence spec — see QuireRecurrence above and docs/quire-recurring.md.
-  // Null when the task has no active recurrence (or field absent on read).
+  // Omitted when the task has no active recurrence.
   recurrence?: QuireRecurrence | null;
   // Omitted for a guest member, and for a non-member of a public project,
   // when the project hides time logs from guests (its default) — since the
@@ -430,21 +456,47 @@ export interface QuireTask {
   // markers with `milestone: true`. Normal tasks have neither set.
   section?: boolean;
   milestone?: boolean;
-  parent?: { oid: string; id: number; name?: string };
+  // Null if the task is at the top level; omitted from the results of the
+  // creates, listTasks, listSubtasks and listTaskTree. It carries its own
+  // `parent`, and so on up to the top-level ancestor, which has none.
+  parent?: { oid: string; id: number; name?: string; [key: string]: unknown } | null;
+  // How many subtasks the task has. Not in listTaskTree's results.
+  childCount?: number;
   project?: { oid: string; id: string; name?: string };
+  /** @deprecated Never returned: search with `sublist` for a sublist's tasks. */
   sublist?: { oid: string; name?: string };
   assignees?: { oid: string; id: string; name: string }[];
+  // Who assigned each of `assignees`, in the same order.
+  assignors?: { oid: string; id: string; name: string }[];
   followers?: { oid: string; id: string; name: string }[];
   // Users who muted the task: no notifications about it, even if they are
   // assigned or follow the project. `removeFollowers` mutes such a user
   // (again since the Dec 16 2026 server release, zkoss/boeneo#26420), and
   // `addFollowers` takes them off.
   mutes?: { oid: string; id: string; name: string }[];
-  tags?: { oid: string; id: string; name: string }[];
+  // Users who marked the task as a favorite.
+  favorites?: { oid: string; id: string; name: string }[];
+  tags?: {
+    oid: string;
+    name: string;
+    color?: string;
+    /** @deprecated Never returned: a tag has no ID. Use `oid`. */
+    id?: string;
+  }[];
+  // Not returned: Quire gives each custom field as a key of the task, named
+  // after the field. `evaluateFormula` reads both forms.
   customFields?: Record<string, unknown>;
   attachments?: QuireAttachment[];
+  // The ID of the attachment that is the task's cover image.
+  cover?: string;
+  // The task's place in the board view; a smaller one comes first.
+  order?: number;
+  // Not returned: get them with getTaskComments. `evaluateFormula` reads
+  // those you put here.
   comments?: unknown[];
+  /** @deprecated Never returned. */
   externalLinks?: unknown[];
+  /** @deprecated Never returned: use `etc`. */
   effort?: unknown;
   createdBy?: { oid: string; id: string; name: string };
   /**
@@ -454,12 +506,16 @@ export interface QuireTask {
    * everywhere else, even after an edit. `editedAt` says when.
    */
   editedBy?: { oid: string; id: string; name: string } | null;
+  // Only on the last item of a page of listTasks, listSubtasks or a search,
+  // and only if there are more: pass it back as `cursor`.
+  cursor?: string;
   [key: string]: unknown;
 }
 
 // /task/list ?depth= subtree fetch (Apr 27 2026). Each task carries a
-// nested `tasks` field for its walked children. When the plan-tier cap is
-// hit, the last sibling at the cropped level carries `cropped: true` and
+// nested `tasks` field for its walked children: `[]` if it has none, omitted
+// if they weren't walked, because of the depth or the plan-tier cap. When the
+// cap is hit, the last sibling at the cropped level carries `cropped: true` and
 // the caller drills into that level via a follow-up /task/list call. The
 // type is recursive and reuses the QuireTask catch-all so it works in both
 // default mode (full task records) and `?return=compact` mode
@@ -567,10 +623,12 @@ export interface QuireSublist {
 // Status
 // ---------------------------------------------------------------------------
 export interface QuireStatus {
+  /** @deprecated Never returned: a status is known by its `value`. */
   oid?: string;
   value: number;
   name: string;
   color?: string;
+  /** @deprecated Never returned. */
   projectOid?: string;
   [key: string]: unknown;
 }
@@ -880,15 +938,15 @@ export interface QuireReminderLead {
 
 export interface QuireReminder {
   oid: string;
-  // Null when the reminder stands on its own. Only these four fields come
+  // Omitted when the reminder stands on its own. Only these four fields come
   // back — fetch the task itself for its dates. `id` is the task's integer
   // ID, as on a task.
   task?: { oid: string; id: number; name: string; url?: string } | null;
-  // Null whenever `task` has a start or due date: the reminder then fires
+  // Omitted whenever `task` has a start or due date: the reminder then fires
   // from that date instead, and `leads` counts back from it.
   when?: string | null;
-  // Always null while the reminder is anchored to a dated task — it then
-  // repeats with the task's own schedule.
+  // Omitted when it doesn't repeat, and always while the reminder is
+  // anchored to a dated task: it then repeats with the task's own schedule.
   recurrence?: (QuireRecurrence & { seriesId?: string }) | null;
   leads?: QuireReminderLead[];
   name?: string | null;

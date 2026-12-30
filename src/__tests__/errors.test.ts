@@ -109,6 +109,17 @@ describe("formatQuireError", () => {
     );
   });
 
+  it("shows an upload's 411 and 408 message, and a hint for an HTML 413", () => {
+    const body = JSON.stringify({ code: 411, message: "Content-Length required." });
+    expect(formatQuireError(411, body, "application/json")).toBe(
+      "Quire API error 411: Content-Length required.",
+    );
+    expect(formatQuireError(408, "", "text/html")).toBe("Quire API error 408");
+    expect(formatQuireError(413, "<html>...</html>", "text/html")).toBe(
+      "Quire API error 413 (content too large)",
+    );
+  });
+
   it("falls back to the status hint for HTML 404 bodies", () => {
     const body = "<!DOCTYPE html><html><body>Not Found</body></html>";
     expect(formatQuireError(404, body, "text/html; charset=utf-8"))

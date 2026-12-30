@@ -131,7 +131,7 @@ const client = new QuireClient({ tokens, apiServer: "https://quire.io", timeout:
 
 - The call rejects with a `TimeoutError` (a `DOMException`: check `err.name`), not a `QuireApiError`.
 - It counts the whole request: a token refresh, the retry after it, and reading the response. A method that sends several requests, such as `getMyTasks`, gives each its own.
-- File uploads and downloads count too: use a client without it for large files.
+- File uploads and downloads count too: use a client without it for large [files](#files).
 - A write that timed out may still have gone through, so check before sending it again.
 - Your `refreshTokens` callback isn't cancelled, and the tokens it gets are still kept. To limit it as well, pass a `signal` to the `refreshTokens` helper.
 
@@ -234,7 +234,7 @@ const recent = await client.searchTasks(projectOid, {
 });
 ```
 
-`modified` defaults to `"7d"` if omitted; pass `modified: false` to search the full history. The response isn't sorted by modified time — sort client-side on `QuireTask.modified` if you need most-recent-first.
+`modified` defaults to `"7d"` if omitted; pass `modified: false` to search the full history. The response isn't sorted by modified time — sort client-side on `QuireTask.editedAt` if you need most-recent-first.
 
 ## Compact responses
 
@@ -357,6 +357,7 @@ await client.bulkUpdateTasks(projectOid, [{ id: 12, customFields: { Points: 5 } 
 ```
 
 - A key given both at the top level and in `customFields` keeps its top-level value, so `customFields` never changes `name`, say, or a bulk-update item's `oid` / `id`.
+- `null` clears a field; for a Date or Duration it was `400` before the Dec 30 2026 server release. A Hyperlink or Email value is cut at 600 characters, and a Text at 65,536.
 - `customFields: null` is dropped. In a bulk item, a `customFields` that isn't an object is sent as is, and Quire rejects the batch naming the item.
 - Before 1.2.13 the bulk methods sent their items as is, so a `customFields` in one failed the whole batch with that `400`.
 
@@ -386,6 +387,43 @@ await client.updateProjectField(projectOid, "External ID", { locked: true });
 - `locked` doesn't apply to the API — your writes still go through. `editMembers` does.
 - `private` (hidden from guests and public visitors) is a choice only without `viewMembers`: with it the field is always hidden from them, so `private: false` is `400`. Clearing `viewMembers` later leaves the field private.
 - Like the other field flags, `private` and `locked` come back only when `true`.
+
+## Approval categories
+
+`addProjectApprovalCategory` and `updateProjectApprovalCategory` take who can request an approval (`claimers`) and who can answer one (`approvers`):
+
+```ts
+await client.addProjectApprovalCategory(projectOid, {
+  id: "design",
+  name: "Design",
+  approvers: ["me", "lead@example.com"],   // claimers left out: anyone can request
+});
+await client.updateProjectApprovalCategory(projectOid, "design", { approvers: null });   // now anyone
+```
+
+| Sent | Meaning | Returned as |
+|---|---|---|
+| user refs (OID, ID, email, `"me"`) | Only those users | list of OIDs, and of `{ oid, id }` in `claimerRefs` / `approverRefs` |
+| `[]` | The project's admins only | `[]` |
+| `null` | Anyone | absent |
+| left out | When adding, anyone; when updating, no change | |
+
+Each must be a user in the project or in one of its external teams; otherwise the call is `400` and nothing is saved (Dec 30 2026).
+
+## Files
+
+`attachTaskFile`, `attachTaskFileByProjectAndId` and `attachCommentFile` upload a file from a `Uint8Array` (a Node `Buffer` is one), and `downloadFile` downloads one by its `url`:
+
+```ts
+const bytes = await readFile("report.pdf");
+const { url } = await client.attachTaskFile(taskOid, "report.pdf", bytes, "application/pdf");
+const file = await client.downloadFile(url);   // { bytes, contentType, name, … }
+```
+
+- A file can be as large as the plan allows (`402` with body `code` 469 over it), up to 5 GB (`413`), and an upload can take up to 30 minutes (`408`).
+- Node's own `fetch` gives up on an upload after 5 minutes: the call rejects with `fetch failed`, whose `cause.code` is `UND_ERR_HEADERS_TIMEOUT`. For a longer one, install [`undici`](https://www.npmjs.com/package/undici) and raise the limit for the whole process: `setGlobalDispatcher(new Agent({ headersTimeout: 30 * 60_000 }))`.
+- At most 4 uploads, and 4 downloads, with the same token run at once; another is `429` with a `retryAfter` of 30 seconds. The client doesn't retry it, so queue your files, or wait and send it again.
+- Quire refuses an upload without a `Content-Length` (`411`). `fetch` always sends the size of a `Uint8Array`, but not of a stream, so read a stream into memory first.
 
 ## Reminders
 
@@ -497,7 +535,7 @@ Since the Sep 21 2026 server release the HTTP status carries the category and th
 | `402` + `469` | Plan limit or quota (tasks, custom fields, dashboard, insight, sublist, chat, doc, public projects, export), or a bulk call / nested task create over the plan's per-call cap | Upgrading, or for an oversized batch, splitting it. Retrying as is never does. |
 | `402` + `470` | Subscription **expired** | Resubscribing — no in-plan upgrade clears it |
 | `403` + `471` | Account temporarily blocked | Waiting, or contacting Quire |
-| `429` | The per-minute / per-hour API rate limit, and only this | Backing off; always carries `Retry-After` |
+| `429` | The per-minute / per-hour API rate limit, or a 5th [file](#files) upload or download at once | Backing off; always carries `Retry-After` |
 | `400` + `400` | Validation (missing name, duplicate or reserved id) | Fixing the request |
 | `409` + `409` | A value in use: a status value, an approval category's id, a custom field's name (body `code` 400 before Oct 30 2026) | Picking another value |
 

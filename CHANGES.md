@@ -1,17 +1,40 @@
 # Changelog
 
-## Unreleased
+## 1.2.15 — 2026-12-30
 
-The types now match what Quire returns in seven places. Nothing changes at run time or on the wire.
+Follows the **Dec 30 2026** server release (production build 1874), and matches the types to what Quire returns. Every method sends the same requests as before. Code that reads `QuireUser.timeZone`, `QuireTask.editedBy`, a task's `parent` or the `id` of a task's tag may no longer compile; see the four fixes below.
+
+**New on the server, for the calls you already make:**
+
+- **Approval categories** — in `addProjectApprovalCategory` and `updateProjectApprovalCategory`, each of `claimers` and `approvers` can be an ID, an email or `"me"`, not only an OID. One who isn't a user in the project or in one of its external teams is now `400`, and nothing is saved; adding used to store such an entry, and updating to drop it, which could leave `[]`: admins only. `null` is anyone. Leaving the key out means anyone when adding, and keeps the list when updating. Covered by PAC4b.
+- **Uploads** — `attachTaskFile`, `attachTaskFileByProjectAndId` and `attachCommentFile` can send a file as large as the plan allows, up to 5 GB, for up to 30 minutes; one over 2 MB used to be `413`. Node's `fetch` gives up after 5 minutes, though: the README's new section on files says what to do.
+    - An upload without a `Content-Length` is now `411`. These methods take a `Uint8Array`, whose size `fetch` always sends, so none of their uploads is refused for it.
+    - At most 4 uploads with the same token run at once; another is `429` with `Retry-After: 30`, thrown as a `QuireApiError` without a retry.
+- **Transfers** — `transferTask` and `bulkTransferTasks` are `403`, and move nothing, if a task or one of its subtasks has content that you can't read and that moving would expose or lose.
+- **`partner` of a subtask** — a subtask of a task shared with an external team belongs to the same team. `updateTask` with another team is `400`; creating the subtask with its parent's team is accepted, where it was `400`.
+- **`peekaboo` on a hidden task** — `updateTask` changes when the task shows again (`true`: never), where it was ignored, so there is no need to send `false` first. A subtask can't show again before its hidden parent (`400`). Covered by TP9 and TP10.
+- **Apps without the permission to manage tasks** — `updateComment` can change the `description` of a comment the app posted for the same user with `asUser`, and `removeFollowers` can remove the app's own follower; both were `403`. It can no longer remove or mute another app's follower.
+- **Custom field values** — `null` clears a Date or Duration field (it was `400`). A Hyperlink or Email value is cut at 600 characters, and a Text at 65,536.
+
+**Types and parameters:**
 
 - **Fix: `QuireUser.timeZone` is an object** — it was typed `string`. Quire returns `{ offset, name }`, e.g. `{ offset: 480, name: "Asia/Taipei" }`, `offset` in minutes from UTC, and only for the current user.
     - Code that uses it as a string no longer compiles; it was getting an object. Read `timeZone?.name` instead. The same goes for a `QuireUser` your tests build with a string.
 - **Fix: `QuireTask.editedBy` can be `null`, and is deprecated** — it is `null` in the full record of a task just created, by `createTask`, `createSubtask`, `createTaskRelative`, `bulkCreateTasks` or `bulkCreateSubtasks`. Everywhere else Quire omits it, even after the task is edited. It is never a user, as a task doesn't keep who edited it, so it is `@deprecated`; `editedAt` says when.
     - Under `strictNullChecks`, code that rules out only `undefined`, or assigns it to a type without `null`, no longer compiles. `task.editedBy?.name` compiles as before.
+- **Fix: `QuireTask.parent` can be `null`** — it is for a task at the top level. `createTask` and the other creates, `listTasks`, `listSubtasks` and `listTaskTree` omit it. Under `strictNullChecks`, code that rules out only `undefined` no longer compiles; `task.parent?.oid` does.
+- **Fix: a task's `tags` have no `id`** — it was typed as a `string`, but Quire returns `{ oid, name, color }`. `id` stays as optional and `@deprecated`, always `undefined`; use `oid`. Code that uses it as a `string` no longer compiles. `color` is declared.
+- **More of a task and a project** — `QuireTask` declares `cursor`, `childCount`, `assignors`, `favorites`, `toggledAt`, `toggledBy`, `cover` and `order`, and a `color` in its `status` and `partner`. `QuireProject` declares `organization`, `taskCount`, `activeCount`, `rootCount`, `attachments` and `editedAt`. Quire returned them already; they were typed `unknown`.
+- **Parameters take what the API takes:**
+    - `priority` of the task writes can be a number, `-1` (Low) to `2` (Urgent), as well as a name.
+    - `createStatus` doesn't need `color`; without it, Quire picks one.
+    - `members` can be `null` when creating a sublist, document, chat, insight, dashboard or reminder, as the README said, and so can the optional fields of `addTaskTimelog` and `updateTaskTimelog`.
 - **`QuireProject.subscription`** — the subscription of the project's organization, in the same shape as `QuireOrganization.subscription`, exported as `QuireSubscription`. Quire returns it only when getting one project, not in the lists or from `updateProject`.
 - **`QuireTag.project`** — the project a tag is limited to: `{ oid, id, name, url, image, iconColor }`. A global tag has the project it was listed from or created in, and `null` when it is got by its OID.
 - **`QuireOrganization.subscription.options`** — a number of bit flags for the app features the subscription includes, omitted when there are none. The API doc doesn't describe the flags, so go by `plan`. Existing code compiles as before.
-- **Deprecated: properties Quire never returns** — `QuireProject.email` and `website`, and `QuireTag.nameText`, `nameHtml` and `url`. They stay as optional, always `undefined`, so existing code compiles. Use a tag's `name`.
+- **Deprecated: properties Quire never returns** — `QuireProject.email` and `website`, and `QuireTag.nameText`, `nameHtml` and `url`. They stay as optional, always `undefined`, so existing code compiles. Use a tag's `name`. The same goes for `QuireTask.complete` (use `status.value`: 100 or more is completed), `sublist`, `externalLinks` and `effort` (use `etc`), and `QuireStatus.oid` and `projectOid`.
+- **`413` in error messages** — one without a JSON body now reads `Quire API error 413 (content too large)`.
+- **No code change:** the API doc corrected a webhook notification's `url`, a path relative to `https://quire.io` or `null`, and its `value`, a string when a start or due date is set. The client doesn't model webhook payloads.
 
 ## 1.2.14 — 2026-12-23
 
