@@ -6,7 +6,7 @@ The types now match what Quire returns in seven places. Nothing changes at run t
 
 - **Fix: `QuireUser.timeZone` is an object** — it was typed `string`. Quire returns `{ offset, name }`, e.g. `{ offset: 480, name: "Asia/Taipei" }`, `offset` in minutes from UTC, and only for the current user.
     - Code that uses it as a string no longer compiles; it was getting an object. Read `timeZone?.name` instead. The same goes for a `QuireUser` your tests build with a string.
-- **Fix: `QuireTask.editedBy` can be `null`** — it is until the task is edited, e.g. in what `createTask` resolves to.
+- **Fix: `QuireTask.editedBy` can be `null`, and is deprecated** — it is `null` in the full record of a task just created, by `createTask`, `createSubtask`, `createTaskRelative`, `bulkCreateTasks` or `bulkCreateSubtasks`. Everywhere else Quire omits it, even after the task is edited. It is never a user, as a task doesn't keep who edited it, so it is `@deprecated`; `editedAt` says when.
     - Under `strictNullChecks`, code that rules out only `undefined`, or assigns it to a type without `null`, no longer compiles. `task.editedBy?.name` compiles as before.
 - **`QuireProject.subscription`** — the subscription of the project's organization, in the same shape as `QuireOrganization.subscription`, exported as `QuireSubscription`. Quire returns it only when getting one project, not in the lists or from `updateProject`.
 - **`QuireTag.project`** — the project a tag is limited to: `{ oid, id, name, url, image, iconColor }`. A global tag has the project it was listed from or created in, and `null` when it is got by its OID.

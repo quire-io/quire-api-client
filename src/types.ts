@@ -447,7 +447,12 @@ export interface QuireTask {
   externalLinks?: unknown[];
   effort?: unknown;
   createdBy?: { oid: string; id: string; name: string };
-  // Null until the task is edited, e.g. in what createTask resolves to.
+  /**
+   * @deprecated Never a user: a task doesn't keep who edited it. It is null
+   * in the full record of a task just created (createTask, createSubtask,
+   * createTaskRelative, bulkCreateTasks, bulkCreateSubtasks), and omitted
+   * everywhere else, even after an edit. `editedAt` says when.
+   */
   editedBy?: { oid: string; id: string; name: string } | null;
   [key: string]: unknown;
 }
